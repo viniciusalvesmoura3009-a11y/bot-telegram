@@ -1191,8 +1191,12 @@ async def _autolike_loop_inner(app):
         for uid, info in list(uids_auto_site.items()):
             chat_id = info["chat_id"] if isinstance(info, dict) else info
             if isinstance(info, dict):
+                if info.get("expirado"):
+                    continue
                 if info.get("dias_restantes", 1) <= 0:
-                    uids_auto_site.pop(uid, None)
+                    info["expirado"] = True
+                    info["expirado_em"] = datetime.utcnow().isoformat()
+                    uids_auto_site[uid] = info
                     save_auto_site(uids_auto_site)
                     if chat_id:
                         try:
@@ -1221,6 +1225,12 @@ async def _autolike_loop_inner(app):
                         historico_site[data_hist_site] = historico_site.get(data_hist_site, 0) + resultado.get("likes_enviados", 0)
                         info["historico"] = historico_site
                         info["ultimo_envio_data"] = data_hist_site
+                        if resultado.get("likes_antes") is not None and "likes_antes" not in info:
+                            info["likes_antes"] = resultado.get("likes_antes")
+                        if resultado.get("likes_depois") is not None:
+                            info["likes_depois"] = resultado.get("likes_depois")
+                        if resultado.get("nickname") and str(resultado.get("nickname")).strip() != str(uid):
+                            info["nick"] = str(resultado.get("nickname")).strip()
                         uids_auto_site[uid] = info
                         save_auto_site(uids_auto_site)
                     if chat_id:
@@ -3283,6 +3293,33 @@ async def autolikesite(update, context):
 
 app.add_handler(CommandHandler("autolikesite", autolikesite))
 
+async def acompanhar_cmd(update, context):  # _ACOMPANHAR
+    import secrets
+    if not eh_dono(update.message.from_user.id):
+        await update.message.reply_text("⚠️ Apenas o dono pode usar esse comando.")
+        return
+    if not context.args:
+        await update.message.reply_text("Uso: /acompanhar <uid do Free Fire>")
+        return
+    uid = context.args[0].strip()
+    todos = load_auto_site()
+    info = todos.get(uid)
+    if not info or not isinstance(info, dict):
+        await update.message.reply_text("❌ Esse UID não tem pedido do site ativo.")
+        return
+    codigo = info.get("codigo_acomp")
+    if not codigo:
+        codigo = secrets.token_hex(6)
+        info["codigo_acomp"] = codigo
+        todos[uid] = info
+        save_auto_site(todos)
+    base = (os.environ.get("SITE_URL") or "").rstrip("/")
+    if not base:
+        await update.message.reply_text("⚠️ Falta a variável SITE_URL no Render (endereço do site).")
+        return
+    await update.message.reply_text("📦 Acompanhamento do UID " + uid + ":\n" + base + "/acompanhar.html#" + codigo)
+
+
 async def resumoautolike(update, context):  # _RESUMO_V2
     if not eh_dono(update.message.from_user.id):
         await update.message.reply_text("⚠️ Apenas o dono pode usar esse comando.")
@@ -3328,6 +3365,7 @@ async def resumoautolike(update, context):  # _RESUMO_V2
         await update.message.reply_text(texto[i:i + 3900])
 
 app.add_handler(CommandHandler("resumoautolike", resumoautolike))
+app.add_handler(CommandHandler("acompanhar", acompanhar_cmd))
 
 async def ytmp3(update, context):
     uid = str(update.message.from_user.id)
