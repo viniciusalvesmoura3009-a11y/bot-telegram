@@ -1164,6 +1164,13 @@ async def _autolike_loop_inner(app):
                         info["historico"] = historico
                         info["ultimo_envio_data"] = data_hist
                         uids_auto[uid] = info
+                        if resultado.get("likes_antes") is not None and "likes_antes" not in info:
+                            info["likes_antes"] = resultado.get("likes_antes")
+                        if resultado.get("likes_depois") is not None:
+                            info["likes_depois"] = resultado.get("likes_depois")
+                        if resultado.get("nickname") and str(resultado.get("nickname")).strip() != str(uid):
+                            info["nick"] = str(resultado.get("nickname")).strip()
+                        uids_auto[uid] = info
                         save_auto(uids_auto)
             except Exception as e:
                 print(f"[AUTOLIKE LOOP] Erro ao processar UID {uid}: {e}")
@@ -3276,7 +3283,7 @@ async def autolikesite(update, context):
 
 app.add_handler(CommandHandler("autolikesite", autolikesite))
 
-async def resumoautolike(update, context):
+async def resumoautolike(update, context):  # _RESUMO_V2
     if not eh_dono(update.message.from_user.id):
         await update.message.reply_text("⚠️ Apenas o dono pode usar esse comando.")
         return
@@ -3295,16 +3302,30 @@ async def resumoautolike(update, context):
         await update.message.reply_text("Nenhum registro de likes ainda para esse UID.")
         return
     dias_semana = ["Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo"]
-    aviso_exp = ""
+    nick = info.get("nick")
+    if not nick:
+        nick = await asyncio.to_thread(_nick_de_qualquer_fonte, uid) or "?"
+    linhas = ["📊 RESUMO AUTO-LIKE", "👤 Jogador: " + str(nick), "🆔 UID: " + str(uid)]
+    if info.get("likes_antes") is not None:
+        linhas.append("📈 Likes antes: " + str(info.get("likes_antes")))
+    if info.get("likes_depois") is not None:
+        linhas.append("✅ Likes depois: " + str(info.get("likes_depois")))
+    try:
+        total = sum(int(v) for v in historico.values())
+        linhas.append("🚀 Total enviado: " + str(total) + " em " + str(len(historico)) + " dias")
+    except Exception:
+        pass
     if info.get("expirado"):
-        aviso_exp = "\n⚠️ Plano expirado (historico some em 24h)\n"
-    msg = f"📊 RESUMO AUTO-LIKE\n🆔 UID: {uid}{aviso_exp}\n"
+        linhas.append("⚠️ Plano expirado (historico some em 24h)")
+    elif info.get("dias_restantes") is not None:
+        linhas.append("⏳ Dias restantes: " + str(info.get("dias_restantes")))
+    linhas.append("")
     for data_str in sorted(historico.keys(), key=lambda d: datetime.strptime(d, "%d/%m/%Y")):
         data_obj = datetime.strptime(data_str, "%d/%m/%Y")
-        dia_semana = dias_semana[data_obj.weekday()]
-        qtd = historico[data_str]
-        msg += f"📅 {data_str} ({dia_semana}): {qtd} likes\n"
-    await update.message.reply_text(msg)
+        linhas.append("📅 " + data_str + " (" + dias_semana[data_obj.weekday()] + "): " + str(historico[data_str]) + " likes")
+    texto = "\n".join(linhas)
+    for i in range(0, len(texto), 3900):
+        await update.message.reply_text(texto[i:i + 3900])
 
 app.add_handler(CommandHandler("resumoautolike", resumoautolike))
 
