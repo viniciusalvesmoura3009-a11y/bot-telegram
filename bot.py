@@ -3339,9 +3339,23 @@ async def resumoautolike(update, context):  # _RESUMO_V2
         await update.message.reply_text("Nenhum registro de likes ainda para esse UID.")
         return
     dias_semana = ["Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo"]
-    nick = info.get("nick")
+    nick = info.get("nick")  # _NICK_SALVA
     if not nick:
-        nick = await asyncio.to_thread(_nick_de_qualquer_fonte, uid) or "?"
+        nick = await asyncio.to_thread(_nick_de_qualquer_fonte, uid)
+        if nick:
+            try:
+                info["nick"] = nick
+                if uid in uids_auto:
+                    uids_auto[uid] = info
+                    save_auto(uids_auto)
+                else:
+                    uids_auto_site[uid] = info
+                    save_auto_site(uids_auto_site)
+            except Exception as e:
+                print("[RESUMO] salvar nick falhou: " + type(e).__name__)
+        else:
+            print("[RESUMO] nick nao encontrado para " + str(uid))
+            nick = "?"
     linhas = ["📊 RESUMO AUTO-LIKE", "👤 Jogador: " + str(nick), "🆔 UID: " + str(uid)]
     if info.get("likes_antes") is not None:
         linhas.append("📈 Likes antes: " + str(info.get("likes_antes")))
