@@ -2928,7 +2928,43 @@ async def listcupons(update, context):
 
 app.add_handler(CommandHandler("addcupom", addcupom))
 app.add_handler(CommandHandler("removecupom", removecupom))
+async def delcupom(update, context):  # _DELCUPOM
+    if not eh_dono(update.message.from_user.id):
+        await update.message.reply_text("⚠️ Apenas o dono pode usar esse comando.")
+        return
+    if not context.args:
+        await update.message.reply_text("Uso: /delcupom <codigo>")
+        return
+    cupons = load_cupons()
+    cod = context.args[0].strip()
+    if cod not in cupons:
+        cod = cod.upper()
+    if cod not in cupons:
+        await update.message.reply_text("❌ Cupom " + cod + " não existe.")
+        return
+    cupons.pop(cod, None)
+    save_cupons(cupons)
+    await update.message.reply_text("🗑️ Cupom " + cod + " excluído.")
+
+
+async def limparcupons(update, context):
+    if not eh_dono(update.message.from_user.id):
+        await update.message.reply_text("⚠️ Apenas o dono pode usar esse comando.")
+        return
+    cupons = load_cupons()
+    apagar = [k for k, v in cupons.items() if isinstance(v, dict) and v.get("ativo") is False]
+    if not apagar:
+        await update.message.reply_text("Nenhum cupom desativado pra limpar.")
+        return
+    for k in apagar:
+        cupons.pop(k, None)
+    save_cupons(cupons)
+    await update.message.reply_text("🗑️ " + str(len(apagar)) + " cupons desativados excluídos: " + ", ".join(apagar))
+
+
 app.add_handler(CommandHandler("listcupons", listcupons))
+app.add_handler(CommandHandler("delcupom", delcupom))
+app.add_handler(CommandHandler("limparcupons", limparcupons))
 
 
 CMP_CAT, CMP_PROD, CMP_NOME, CMP_UID, CMP_WHATS, CMP_CUPOM = range(100, 106)
