@@ -2916,6 +2916,8 @@ async def listcupons(update, context):
         usados = len(c.get("usados_por", []))
         limite = c.get("limite_pessoas", 0)
         status = "✅ ativo" if c.get("ativo") else "❌ desativado"
+        if c.get("ativo") and limite and usados >= limite:  # _ESGOTADO_LIST
+            status = "⛔ esgotado"
         linhas.append(f"{cod}: {c.get('percentual', 0):g}% off | {c.get('produto', 'tudo')} | {usados}/{limite} usos | {status}")
     bloco = ""
     for l in linhas:
