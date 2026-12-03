@@ -957,6 +957,20 @@ async def start_autolike(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except Exception as _e:
                 print("[NICK] salvar falhou: " + type(_e).__name__)
     if resultado.get("sucesso"):
+        try:
+            _h = (datetime.utcnow() - timedelta(hours=3)).strftime("%d/%m/%Y")
+            _inf = uids_auto.get(uid) or {}
+            _hist = _inf.get("historico", {})
+            _hist[_h] = _hist.get(_h, 0) + int(resultado.get("likes_enviados", 0) or 0)
+            _inf["historico"] = _hist
+            if resultado.get("likes_antes") is not None:
+                _inf["likes_antes"] = resultado.get("likes_antes")
+            if resultado.get("likes_depois") is not None:
+                _inf["likes_depois"] = resultado.get("likes_depois")
+            uids_auto[uid] = _inf
+            await __import__("asyncio").to_thread(save_auto, uids_auto)
+        except Exception as _e:
+            print("[AUTOLIKE] gravar imediato falhou: " + type(_e).__name__)
         msg2 = (
             f"✅ Auto like ativado!\n👤 Nick: {nick}\n🆔 UID: {uid}\n📅 Dias contratados: {dias}\n✨ Enviando todos os dias. 👍\n\n"
             f"🎯 PRIMEIRO ENVIO IMEDIATO\n📈 Antes: {resultado['likes_antes']} -> 🚀 Depois: {resultado['likes_depois']}"
