@@ -5347,6 +5347,143 @@ async def codiguin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text(f"❌ Erro: {str(e)}")
 
 
+CUSTOS_SOYXA = {"passe": 2.80, "passe_lote": 2.80, "personagem": 1.40, "traje": 13.00, "emote": 0.0}
+MENSALIDADE_SOYXA = 10.0
+SALDO_MINIMO_SOYXA = 20.0
+_NOMES_CONT = {"likes": "👍 Likes", "passe": "🎫 Passe", "passe_lote": "🎫 Passe VIP", "personagem": "🧑 Personagem", "traje": "🥷 Traje", "emote": "🎭 Emote", "mensalidade_vip": "📆 Mensalidade VIP", "reativacao_vip": "🔓 Reativação VIP"}
+
+def _brl(x):
+    return "R$" + f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+def _contador_dados():
+    usos = load_usos()
+    vendas = [v for v in (usos.get("comprovantes") or {}).values()]
+    try:
+        r = _req.get(f"https://api.github.com/gists/{_gist()}", headers=_gh(), timeout=20).json()
+        arq = r["files"].get("usos_passe.json")
+        passe = _json.loads(arq["content"]) if arq else {}
+        vendas += [v for v in (passe.get("comprovantes") or {}).values()]
+    except Exception as e:
+        print("[CONTADOR] passe:", type(e).__name__)
+    return usos, vendas
+
+def _contador_mes(vendas, mes, ano):
+    por = {}
+    for v in vendas:
+        if not isinstance(v, dict):
+            continue
+        try:
+            d = datetime.fromisoformat(str(v.get("criado_em")).replace("Z", "+00:00")).replace(tzinfo=None) - timedelta(hours=3)
+            valor = float(v.get("valor") or 0)
+        except Exception:
+            continue
+        if d.month != mes or d.year != ano:
+            continue
+        tipo = str(v.get("tipo") or "outro")
+        res = v.get("resultado")
+        ok = isinstance(res, dict) and bool(res.get("sucesso"))
+        qtd = 1
+        if tipo == "passe_lote":
+            try:
+                qtd = int(v.get("quantidade") or max(1, round(valor / 4.20)))
+            except Exception:
+                qtd = 1
+        custo = CUSTOS_SOYXA.get(tipo, 0.0) * qtd if ok else 0.0
+        a = por.setdefault(tipo, [0, 0.0, 0.0])
+        a[0] += qtd if tipo == "passe_lote" else 1
+        a[1] += valor
+        a[2] += custo
+    return por
+
+def _saldo_soyxa():
+    try:
+        t = requests.get(f"{PASSE_BASE_URL}/api/v1/check-balance", params={"token": PASSE_API_TOKEN}, timeout=15).text.strip()
+        d = dict(p.split("=", 1) for p in t.split() if "=" in p)
+        return float(d.get("saldo"))
+    except Exception:
+        return None
+
+async def contador_cmd(update, context):  # _CONTADOR
+    import re as _re
+    if not eh_dono(update.message.from_user.id):
+        await update.message.reply_text("⚠️ Apenas o dono pode usar esse comando.")
+        return
+    agora = datetime.utcnow() - timedelta(hours=3)
+    mes, ano = agora.month, agora.year
+    args = context.args or []
+    if args and args[0].lower() in ("recarga", "gasto", "desfazer"):
+        acao = args[0].lower()
+        usos = await asyncio.to_thread(load_usos)
+        lanc = usos.setdefault("financeiro", {}).setdefault("lancamentos", [])
+        if acao == "desfazer":
+            if not lanc:
+                await update.message.reply_text("Nada pra desfazer.")
+                return
+            u = lanc.pop()
+            msg = "↩️ Removido: " + u.get("tipo", "") + " " + _brl(u.get("valor", 0)) + " " + u.get("desc", "")
+        else:
+            try:
+                valor = float(args[1].replace(",", "."))
+                if valor <= 0:
+                    raise ValueError
+            except Exception:
+                await update.message.reply_text("Uso: /contador recarga 40  ou  /contador gasto 15 descrição")
+                return
+            lanc.append({"data": agora.strftime("%Y-%m-%d"), "tipo": acao, "valor": valor, "desc": " ".join(args[2:])[:60]})
+            msg = "✅ Registrado: " + acao + " " + _brl(valor)
+        ok = await asyncio.to_thread(save_usos, usos)
+        await update.message.reply_text(msg if ok else "⚠️ Não consegui salvar, tenta de novo.")
+        return
+    if args:
+        m = _re.fullmatch(r"(\d{1,2})/(\d{4})", args[0])
+        if not m or not (1 <= int(m.group(1)) <= 12):
+            await update.message.reply_text("Uso: /contador  ou  /contador 11/2026")
+            return
+        mes, ano = int(m.group(1)), int(m.group(2))
+    usos, vendas = await asyncio.to_thread(_contador_dados)
+    saldo = await asyncio.to_thread(_saldo_soyxa)
+    por = _contador_mes(vendas, mes, ano)
+    linhas = ["📊 CONTADOR " + str(mes).zfill(2) + "/" + str(ano), "━━━━━━━━━━━━"]
+    ent = cus = 0.0
+    if not por:
+        linhas.append("Nenhuma venda registrada nesse mês.")
+    for tipo, (n, rec, cust) in sorted(por.items(), key=lambda x: -x[1][1]):
+        ent += rec
+        cus += cust
+        linhas.append(_NOMES_CONT.get(tipo, tipo) + ": " + str(n) + "x | " + _brl(rec) + " | lucro " + _brl(rec - cust))
+    if "emote" in por:
+        linhas.append("⚠️ custo do emote ainda não definido (conta como lucro cheio)")
+    pref = ano * 100 + mes
+    gastos = 0.0
+    recargas = 0.0
+    det = []
+    for l in (usos.get("financeiro") or {}).get("lancamentos", []):
+        try:
+            if int(l["data"][:4]) * 100 + int(l["data"][5:7]) != pref:
+                continue
+            if l.get("tipo") == "recarga":
+                recargas += float(l["valor"])
+            else:
+                gastos += float(l["valor"])
+                det.append("   • " + _brl(float(l["valor"])) + " " + l.get("desc", ""))
+        except Exception:
+            continue
+    liquido = ent - cus - MENSALIDADE_SOYXA - gastos
+    linhas += ["", "💵 Entradas: " + _brl(ent), "📦 Custo dos produtos: " + _brl(cus), "🧾 Lucro dos produtos: " + _brl(ent - cus), "➖ Mensalidade Soyxa: " + _brl(MENSALIDADE_SOYXA)]
+    if gastos:
+        linhas.append("➖ Outros gastos: " + _brl(gastos))
+        linhas += det
+    linhas.append("✅ LUCRO LÍQUIDO: " + _brl(liquido))
+    if recargas:
+        linhas.append("🔄 Recargas no mês (viram saldo): " + _brl(recargas))
+    if saldo is not None:
+        linhas.append("💰 Saldo Soyxa agora: " + _brl(saldo))
+        if saldo < SALDO_MINIMO_SOYXA + 5:
+            linhas.append("⚠️ Perto do mínimo de R$20. 7 dias abaixo disso = conta suspensa!")
+    await update.message.reply_text("\n".join(linhas))
+
+app.add_handler(CommandHandler("contador", contador_cmd))
+
 app.add_handler(CommandHandler("saldo", saldo))
 app.add_handler(CommandHandler("estoque", estoque))
 app.add_handler(CommandHandler("personagem", personagem))
