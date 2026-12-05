@@ -5347,7 +5347,7 @@ async def codiguin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text(f"❌ Erro: {str(e)}")
 
 
-CUSTOS_SOYXA = {"passe": 2.80, "passe_lote": 2.80, "personagem": 1.40, "traje": 13.00, "emote": 0.0}
+CUSTOS_SOYXA = {"passe": 2.80, "passe_lote": 2.80, "personagem": 1.40, "traje": 13.00, "emote": 10.0}
 MENSALIDADE_SOYXA = 10.0
 SALDO_MINIMO_SOYXA = 20.0
 _NOMES_CONT = {"likes": "👍 Likes", "passe": "🎫 Passe", "passe_lote": "🎫 Passe VIP", "personagem": "🧑 Personagem", "traje": "🥷 Traje", "emote": "🎭 Emote", "mensalidade_vip": "📆 Mensalidade VIP", "reativacao_vip": "🔓 Reativação VIP"}
@@ -5388,7 +5388,10 @@ def _contador_mes(vendas, mes, ano):
                 qtd = int(v.get("quantidade") or max(1, round(valor / 4.20)))
             except Exception:
                 qtd = 1
-        custo = CUSTOS_SOYXA.get(tipo, 0.0) * qtd if ok else 0.0
+        base = CUSTOS_SOYXA.get(tipo, 0.0)
+        if tipo == "emote" and valor >= 18:
+            base = 13.0
+        custo = base * qtd if ok else 0.0
         a = por.setdefault(tipo, [0, 0.0, 0.0])
         a[0] += qtd if tipo == "passe_lote" else 1
         a[1] += valor
@@ -5451,8 +5454,6 @@ async def contador_cmd(update, context):  # _CONTADOR
         ent += rec
         cus += cust
         linhas.append(_NOMES_CONT.get(tipo, tipo) + ": " + str(n) + "x | " + _brl(rec) + " | lucro " + _brl(rec - cust))
-    if "emote" in por:
-        linhas.append("⚠️ custo do emote ainda não definido (conta como lucro cheio)")
     pref = ano * 100 + mes
     gastos = 0.0
     recargas = 0.0
