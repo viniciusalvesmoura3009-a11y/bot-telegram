@@ -5367,7 +5367,8 @@ def _contador_dados():
         print("[CONTADOR] passe:", type(e).__name__)
     return usos, vendas
 
-def _contador_mes(vendas, mes, ano):
+def _contador_mes(vendas, mes, ano, custos_emote=None):
+    custos_emote = custos_emote or {}
     por = {}
     for v in vendas:
         if not isinstance(v, dict):
@@ -5389,14 +5390,26 @@ def _contador_mes(vendas, mes, ano):
             except Exception:
                 qtd = 1
         base = CUSTOS_SOYXA.get(tipo, 0.0)
-        if tipo == "emote" and valor >= 18:
-            base = 13.0
+        if tipo == "emote":
+            sl = str(v.get("slug") or "")
+            if sl and sl in custos_emote:
+                base = float(custos_emote[sl])
+            elif valor >= 18:
+                base = 13.0
         custo = base * qtd if ok else 0.0
         a = por.setdefault(tipo, [0, 0.0, 0.0])
         a[0] += qtd if tipo == "passe_lote" else 1
         a[1] += valor
         a[2] += custo
     return por
+
+def _custos_emotes():
+    try:
+        d = requests.get(f"{PASSE_BASE_URL}/api/v1/emotes", timeout=15).json()
+        return {str(e.get("slug")): float(e.get("preco")) for e in d.get("emotes", []) if e.get("slug") and e.get("preco") is not None}
+    except Exception as ex:
+        print("[CONTADOR] emotes:", type(ex).__name__)
+        return {}
 
 def _saldo_soyxa():
     try:
@@ -5445,7 +5458,8 @@ async def contador_cmd(update, context):  # _CONTADOR
         mes, ano = int(m.group(1)), int(m.group(2))
     usos, vendas = await asyncio.to_thread(_contador_dados)
     saldo = await asyncio.to_thread(_saldo_soyxa)
-    por = _contador_mes(vendas, mes, ano)
+    custos_emote = await asyncio.to_thread(_custos_emotes)
+    por = _contador_mes(vendas, mes, ano, custos_emote)
     linhas = ["📊 CONTADOR " + str(mes).zfill(2) + "/" + str(ano), "━━━━━━━━━━━━"]
     ent = cus = 0.0
     if not por:
