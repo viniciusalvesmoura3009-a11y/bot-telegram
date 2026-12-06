@@ -590,6 +590,12 @@ async def baixar_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await st.edit_text("❌ O PussyBox recusou: " + str(erro)[:300])
                 return
             link_pronto, texto = _pb_msg(item, modo)
+            if modo == "visualizer":
+                try:
+                    if await _pb_botoes(update, context, st, item, texto):
+                        return
+                except Exception as e:
+                    print("[PB] botoes falhou: " + str(e))
             await st.edit_text(texto)
             if modo == "binary":
                 try:
@@ -5498,6 +5504,122 @@ async def contador_cmd(update, context):  # _CONTADOR
     await update.message.reply_text("\n".join(linhas))
 
 app.add_handler(CommandHandler("contador", contador_cmd))
+
+def _pb_links(item):
+    import re as _r
+    m = _r.search(r"/v/([A-Za-z0-9_-]+)", str(item.get("url") or ""))
+    if not m:
+        return None
+    pid = m.group(1)
+    h = requests.get(PUSSYBOX_BASE + str(item.get("url")), headers={"User-Agent": "Mozilla/5.0"}, timeout=30).text
+    e = _r.escape(pid)
+    def _n(x):
+        mm = _r.search(r"-(\d+)\.", x)
+        return int(mm.group(1)) if mm else 0
+    midia = sorted(set(_r.findall(r"/media/" + e + r"(?:-\d+)?\.(?:jpg|jpeg|png|webp|mp4|mov|webm)", h)), key=_n)
+    aud = _r.findall(r"/media/" + e + r"(?:-\d+)?\.(?:m4a|mp3)", h)
+    zm = _r.search(r'"zip":\{"url":"([^"]+)"', h)
+    try:
+        qtd = int(((item.get("post") or {}).get("media")) or 1)
+    except Exception:
+        qtd = 1
+    principal = [x for x in midia if _n(x) == 0]
+    numeradas = [x for x in midia if _n(x) > 0]
+    if qtd <= 1 and principal:
+        fotos = principal[:1]
+    else:
+        fotos = (numeradas or principal)[:max(qtd, 1)]
+    return {"pid": pid, "fotos": fotos, "audio": aud[0] if aud else None, "zip": zm.group(1).replace("\\/", "/") if zm else None}
+
+def _pb_baixar(caminho, pasta):
+    import os
+    nome = os.path.basename(caminho.split("?")[0]) or "arquivo"
+    path = os.path.join(pasta, nome)
+    try:
+        r = requests.get(PUSSYBOX_BASE + caminho, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=(15, 120))
+        if r.status_code != 200:
+            return None, "PussyBox HTTP " + str(r.status_code)
+        if int(r.headers.get("Content-Length") or 0) > 49 * 1024 * 1024:
+            return None, "arquivo maior que 50 MB (limite do Telegram)"
+        total = 0
+        with open(path, "wb") as f:
+            for ch in r.iter_content(262144):
+                total += len(ch)
+                if total > 49 * 1024 * 1024:
+                    return None, "arquivo maior que 50 MB (limite do Telegram)"
+                f.write(ch)
+        return path, None
+    except Exception as ex:
+        return None, type(ex).__name__
+
+async def _pb_botoes(update, context, st, item, texto):
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    info = await asyncio.to_thread(_pb_links, item)
+    if not info:
+        return False
+    pid = info["pid"]
+    context.bot_data.setdefault("pb", {})[pid] = info
+    linha = []
+    if info["fotos"]:
+        linha.append(InlineKeyboardButton("📸 Foto/Vídeo", callback_data="pb:f:" + pid))
+    if info["audio"]:
+        linha.append(InlineKeyboardButton("🎵 Áudio", callback_data="pb:a:" + pid))
+    if info["zip"]:
+        linha.append(InlineKeyboardButton("📦 ZIP", callback_data="pb:z:" + pid))
+    if not linha:
+        return False
+    await st.edit_text(texto + "\n\nEscolha o que baixar (vale por ~20 min):", reply_markup=InlineKeyboardMarkup([linha]))
+    return True
+
+async def pb_callback(update, context):
+    import os, tempfile, shutil
+    q = update.callback_query
+    uid_t = str(q.from_user.id)
+    if uid_t != str(DONO_ID) and uid_t not in PASSE_USUARIOS:
+        await q.answer("Sem permissão.", show_alert=True)
+        return
+    try:
+        _, kind, pid = q.data.split(":", 2)
+    except Exception:
+        await q.answer()
+        return
+    info = (context.bot_data.get("pb") or {}).get(pid)
+    if not info:
+        await q.answer("Expirou. Mande o link de novo.", show_alert=True)
+        return
+    await q.answer("Baixando...")
+    if kind == "f":
+        caminhos = info["fotos"]
+    elif kind == "a":
+        caminhos = [info["audio"]] if info["audio"] else []
+    else:
+        caminhos = [info["zip"]] if info["zip"] else []
+    chat_id = q.message.chat_id
+    d = tempfile.mkdtemp()
+    try:
+        for c in caminhos[:10]:
+            path, erro = await asyncio.to_thread(_pb_baixar, c, d)
+            if not path:
+                await context.bot.send_message(chat_id, "❌ " + str(erro)[:200])
+                continue
+            ext = os.path.splitext(path)[1].lower()
+            with open(path, "rb") as f:
+                if ext in (".jpg", ".jpeg", ".png", ".webp") and os.path.getsize(path) <= 10 * 1024 * 1024:
+                    await context.bot.send_photo(chat_id, f)
+                elif ext in (".mp4", ".mov", ".webm"):
+                    await context.bot.send_video(chat_id, f, supports_streaming=True)
+                elif ext in (".m4a", ".mp3"):
+                    await context.bot.send_audio(chat_id, f)
+                else:
+                    await context.bot.send_document(chat_id, f)
+    except Exception as ex:
+        print("[PB] callback falhou: " + str(ex))
+        await context.bot.send_message(chat_id, "❌ Falha ao enviar: " + str(ex)[:200])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+from telegram.ext import CallbackQueryHandler as _CQH
+app.add_handler(_CQH(pb_callback, pattern=r"^pb:"), group=-1)
 
 app.add_handler(CommandHandler("saldo", saldo))
 app.add_handler(CommandHandler("estoque", estoque))
