@@ -751,29 +751,31 @@ async def info_player(update: Update, context: ContextTypes.DEFAULT_TYPE):
             def _ts(x):
                 try:
                     t = __import__("datetime").datetime.strptime(str(x)[:19], "%Y-%m-%dT%H:%M:%S") - __import__("datetime").timedelta(hours=3)
-                    return t.strftime("%d/%m/%Y %H:%M")
+                    return t.strftime("%d/%m/%Y às %H:%M:%S")
                 except Exception:
                     return "?"
             _pt = jb.get("pet") or {}
             _bio = _re.sub(r"\[[0-9A-Fa-f]{6}\]|\[/?[A-Za-z]\]", "", str(jb.get("assinatura") or "Sem bio")).strip()[:300] or "Sem bio"
             _rp = jb.get("roupas") or []
-            await update.message.reply_text(
-                "📊 INFORMAÇÕES DO JOGADOR (modo reserva)\n\n"
-                f"👤 Nick: {jb.get('nickname', '?')}\n"
-                f"🆔 ID: {jb.get('player_id') or uid}\n"
-                f"📈 Level: {jb.get('level', '?')}\n"
-                f"🌍 Região: {jb.get('regiao', '?')}\n"
-                f"🏆 Rank: {jb.get('rank', '?')}\n"
-                f"👍 Curtidas: {jb.get('curtidas', '?')}\n"
-                f"🎟️ Passe Elite: {'Sim' if jb.get('passe_elite') else 'Não'}\n"
-                f"🛡️ Clã: {jb.get('clan') or '-'} (nv {jb.get('clan_level', '?')}, {jb.get('clan_membros', '?')} membros)\n"
-                f"🐾 Pet: {_pt.get('nome', '-')} (nv {_pt.get('level', '?')})\n"
-                f"🖼️ Avatar ID: {jb.get('avatar_id', '?')}\n"
-                f"👕 Roupas: {', '.join(str(r) for r in _rp) if _rp else '-'}\n"
-                f"📝 Bio: {_bio}\n"
-                f"📅 Conta criada: {_ts(jb.get('conta_criada'))}\n"
-                f"🕒 Último login: {_ts(jb.get('ultimo_login'))}"
-            )
+            print("[INFO-RESERVA] chaves:", list(jb.keys()))
+            _m = "📊 INFORMAÇÕES DO JOGADOR\n\n"
+            _m += f"👤 Nick: {jb.get('nickname', '?')}\n"
+            _m += f"🆔 ID: {jb.get('player_id') or uid}\n"
+            _m += f"📈 Level: {jb.get('level', '?')}\n"
+            _m += f"🌍 Região: {jb.get('regiao', '?')}\n"
+            _m += f"🏆 Rank: {jb.get('rank', '?')}\n"
+            _m += f"👍 Curtidas: {jb.get('curtidas', '?')}\n"
+            _m += "💎 Passe Elite: " + ("Sim" if jb.get('passe_elite') else "Não") + "\n"
+            if jb.get('clan'):
+                _m += f"🛡️ Clã: {jb.get('clan')} (nv {jb.get('clan_level', '?')}, {jb.get('clan_membros', '?')} membros)\n"
+            if _pt.get('nome'):
+                _m += f"🐾 Pet: {_pt.get('nome')} (nv {_pt.get('level', '?')})\n"
+            if _rp:
+                _m += "👕 Roupas: " + ", ".join(str(r) for r in _rp) + "\n"
+            _m += f"\n📅 Criado em: {_ts(jb.get('conta_criada'))}\n"
+            _m += f"🕐 Último login: {_ts(jb.get('ultimo_login'))}\n\n"
+            _m += f"📝 Bio: {_bio}"
+            await update.message.reply_text(_m[:4000])
             return
         await update.message.reply_text("API fora do ar!" if api_caiu else "UID inválido!")
         return
