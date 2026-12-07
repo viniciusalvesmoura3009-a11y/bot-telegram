@@ -723,18 +723,26 @@ async def info_player(update: Update, context: ContextTypes.DEFAULT_TYPE):
         d = em_cache[1]
     api_caiu = False
     if d is None:
-        try:
-            resp = requests.get(
-                "https://freefireapis.lat/GetPlayer",
-                params={"uid": uid, "region": "BR", "formatar": "true", "images": "true", "forceRefresh": "true"},
-                timeout=30,
-            )
-            data = resp.json()
-            d = data.get("result") if isinstance(data, dict) and data.get("success") else None
-            if not d and isinstance(data, dict) and data.get("error") == "ACCOUNTS_EMPTY":
+        import asyncio as _aio
+        for _t in range(3):
+            try:
+                resp = requests.get(
+                    "https://freefireapis.lat/GetPlayer",
+                    params={"uid": uid, "region": "BR", "formatar": "true", "images": "true", "forceRefresh": "true" if _t == 0 else "false"},
+                    timeout=30,
+                )
+                data = resp.json()
+                d = data.get("result") if isinstance(data, dict) and data.get("success") else None
+                if d:
+                    api_caiu = False
+                    break
+                print("[INFO] tentativa", _t + 1, "falhou:", str(data)[:200])
+                if isinstance(data, dict) and data.get("error") == "ACCOUNTS_EMPTY":
+                    api_caiu = True
+            except Exception as _e:
+                print("[INFO] erro API:", _e)
                 api_caiu = True
-        except Exception:
-            api_caiu = True
+            await _aio.sleep(1.5)
         if d:
             _INFO_CACHE[uid] = (agora, d)
             if len(_INFO_CACHE) > 300:
