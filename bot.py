@@ -766,6 +766,8 @@ async def info_player(update: Update, context: ContextTypes.DEFAULT_TYPE):
             _bio = _re.sub(r"\[[0-9A-Fa-f]{6}\]|\[/?[A-Za-z]\]", "", str(jb.get("assinatura") or "Sem bio")).strip()[:300] or "Sem bio"
             _rp = jb.get("roupas") or []
             print("[INFO-RESERVA] chaves:", list(jb.keys()))
+            if len(context.args) > 1 and eh_dono(update.message.from_user.id):
+                await update.message.reply_text("🔎 Campos da reserva: " + ", ".join(str(k) for k in jb.keys())[:3500])
             _m = "📊 INFORMAÇÕES DO JOGADOR\n\n"
             _m += f"👤 Nick: {jb.get('nickname', '?')}\n"
             _m += f"🆔 ID: {jb.get('player_id') or uid}\n"
