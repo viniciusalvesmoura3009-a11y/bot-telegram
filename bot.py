@@ -715,10 +715,19 @@ async def _carregar_nomes_roupa():
     if _NOMES_ROUPA_OK:
         return
     try:
+        import os as _o, json as _j
+        _pf = _o.path.join(_o.path.dirname(_o.path.abspath(__file__)), "nomes_roupas.json")
+        if _o.path.exists(_pf):
+            with open(_pf, encoding="utf-8") as _f:
+                for k, v in _j.load(_f).items():
+                    _NOMES_ROUPA[str(k)] = str(v)
+    except Exception as e:
+        print("[INFO] arquivo nomes:", type(e).__name__)
+    try:
         import asyncio as _a
         u = await _a.to_thread(load_usos)
         for k, v in (u.get("nomes_roupas") or {}).items():
-            _NOMES_ROUPA.setdefault(str(k), str(v))
+            _NOMES_ROUPA[str(k)] = str(v)
         _NOMES_ROUPA_OK = True
     except Exception as e:
         print("[INFO] carregar nomes:", type(e).__name__)
