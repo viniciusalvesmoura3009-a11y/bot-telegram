@@ -1969,6 +1969,13 @@ async def list_open(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"❌ Erro: {data.get('status')}")
 
 app.add_handler(CommandHandler("infoopen", info_open))
+async def versao_cmd(update, context):  # _VERSAO
+    if not eh_dono(update.message.from_user.id):
+        return
+    c = (__import__("os").environ.get("RENDER_GIT_COMMIT") or "?")[:7]
+    await update.message.reply_text("🤖 Rodando commit: " + c)
+
+app.add_handler(CommandHandler("versao", versao_cmd))
 app.add_handler(CommandHandler("info", info_player))
 app.add_handler(CommandHandler("ia", ia_cmd))
 app.add_handler(CommandHandler("upload", upload_cmd))
