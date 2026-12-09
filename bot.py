@@ -707,6 +707,47 @@ async def ia_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 _INFO_CACHE = {}
 
 
+_NOMES_ROUPA = {}
+_NOMES_ROUPA_OK = False
+
+async def _carregar_nomes_roupa():
+    global _NOMES_ROUPA_OK
+    if _NOMES_ROUPA_OK:
+        return
+    try:
+        import asyncio as _a
+        u = await _a.to_thread(load_usos)
+        for k, v in (u.get("nomes_roupas") or {}).items():
+            _NOMES_ROUPA.setdefault(str(k), str(v))
+        _NOMES_ROUPA_OK = True
+    except Exception as e:
+        print("[INFO] carregar nomes:", type(e).__name__)
+
+def _nome_roupa(r):
+    return _NOMES_ROUPA.get(str(r), str(r))
+
+def _salvar_nomes_roupa(novos):
+    try:
+        u = load_usos()
+        nm = u.get("nomes_roupas") or {}
+        nm.update(novos)
+        u["nomes_roupas"] = nm
+        save_usos(u)
+    except Exception as e:
+        print("[INFO] salvar nomes:", type(e).__name__)
+
+def _aprender_roupas(roupas):
+    novos = {}
+    for r in roupas or []:
+        if isinstance(r, dict) and r.get("id") and r.get("title"):
+            i = str(r["id"]); t = str(r["title"])
+            if _NOMES_ROUPA.get(i) != t:
+                novos[i] = t
+    if novos:
+        _NOMES_ROUPA.update(novos)
+        import threading
+        threading.Thread(target=_salvar_nomes_roupa, args=(novos,), daemon=True).start()
+
 async def info_player(update: Update, context: ContextTypes.DEFAULT_TYPE):
     import re as _re
     if not context.args:
@@ -765,6 +806,7 @@ async def info_player(update: Update, context: ContextTypes.DEFAULT_TYPE):
             _pt = jb.get("pet") or {}
             _bio = _re.sub(r"\[[0-9A-Fa-f]{6}\]|\[/?[A-Za-z]\]", "", str(jb.get("assinatura") or "Sem bio")).strip()[:300] or "Sem bio"
             _rp = jb.get("roupas") or []
+            await _carregar_nomes_roupa()
             print("[INFO-RESERVA] chaves:", list(jb.keys()))
             if len(context.args) > 1 and eh_dono(update.message.from_user.id):
                 await update.message.reply_text("🔎 Campos da reserva: " + ", ".join(str(k) for k in jb.keys())[:3500])
@@ -781,7 +823,7 @@ async def info_player(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if _pt.get('nome'):
                 _m += f"🐾 Pet: {_pt.get('nome')} (nv {_pt.get('level', '?')})\n"
             if _rp:
-                _m += "👕 Roupas: " + ", ".join(str(r) for r in _rp) + "\n"
+                _m += "👕 Roupas: " + ", ".join(_nome_roupa(r) for r in _rp) + "\n"
             _m += f"\n📅 Criado em: {_ts(jb.get('conta_criada'))}\n"
             _m += f"🕐 Último login: {_ts(jb.get('ultimo_login'))}\n\n"
             _m += f"📝 Bio: {_bio}"
@@ -794,6 +836,11 @@ async def info_player(update: Update, context: ContextTypes.DEFAULT_TYPE):
     credito = d.get("creditScoreInfo") or {}
     pet = d.get("petInfo") or {}
     roupas = (d.get("inventory") or {}).get("clothes") or []
+    try:
+        await _carregar_nomes_roupa()
+        _aprender_roupas(roupas)
+    except Exception as _e:
+        print("[INFO] aprender roupas:", _e)
     bio = _re.sub(r"\[[0-9A-Fa-f]{6}\]|\[/?[A-Za-z]\]", "", str(social.get("signature") or "Sem bio")).strip() or "Sem bio"
     msg = (
         "📊 INFORMAÇÕES DO JOGADOR\n\n"
