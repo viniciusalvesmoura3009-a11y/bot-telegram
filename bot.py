@@ -2046,6 +2046,22 @@ def _lunexis_headers():
 _TABELA_DIAMANTES = [(200, 10.0), (620, 20.0), (930, 33.0), (1001, 35.0), (1040, 37.0), (1276, 42.0),
                      (2120, 75.0), (4360, 155.0), (5300, 175.0), (9800, 295.0), (11200, 325.0), (22400, 615.0)]
 
+_CUSTO_DIAMANTES = {200: 8.0, 620: 19.5, 930: 30.0, 1001: 32.0, 1040: 33.0, 1276: 37.0,
+                    2120: 67.0, 4360: 140.0, 5300: 160.0, 9800: 279.0, 11200: 310.0, 22400: 569.0}
+
+async def _lunexis_saldo():
+    h = _lunexis_headers()
+    if not h:
+        return None
+    try:
+        import asyncio as _a4
+        r = await _a4.to_thread(lambda: requests.get(LUNEXIS_BASE + "/saldo", headers=h, timeout=8))
+        if r.status_code == 200:
+            return float((r.json() or {}).get("saldo"))
+    except Exception as e:
+        print("[LUNEXIS] saldo:", type(e).__name__)
+    return None
+
 def _brl2(v):
     return "R$" + "{:,.2f}".format(v).replace(",", "X").replace(".", ",").replace("X", ".")
 
@@ -2066,12 +2082,19 @@ async def diamantes_cmd(update, context):  # _DIAMANTES
                         indisp.add(int(it.get("quantidade")))
         except Exception as e:
             print("[DIAMANTES] lunexis:", type(e).__name__)
+    saldo_l = await _lunexis_saldo()
+    if saldo_l is not None:
+        for _q, _c in _CUSTO_DIAMANTES.items():
+            if saldo_l < _c:
+                indisp.add(_q)
     linhas = ["💎 DIAMANTES RB VENDAS", "━━━━━━━━━━━━"]
     for q, v in _TABELA_DIAMANTES:
         if q in indisp:
             linhas.append("⛔ " + _qtd_fmt(q) + "  💎  " + _brl2(v) + " (indisponível)")
         else:
             linhas.append("🛒 " + _qtd_fmt(q) + "  💎  " + _brl2(v))
+    if update.effective_chat.type == "private" and eh_dono(update.message.from_user.id) and saldo_l is not None:
+        linhas.append("💰 Saldo Lunexis (só você vê): " + _brl2(saldo_l))
     linhas += ["", "⚡ Cai em até 10 min (prazo máximo 8h)"]
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("➡️ Prosseguir", callback_data="dmprosseguir")]])
     await update.message.reply_text(chr(10).join(linhas), reply_markup=kb)
