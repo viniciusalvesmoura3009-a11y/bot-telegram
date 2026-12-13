@@ -2058,7 +2058,7 @@ async def diamantes_cmd(update, context):  # _DIAMANTES
             return
         itens = (r.json() or {}).get("diamantes") or []
         precos = (await _a.to_thread(load_usos)).get("precos_diamantes") or {}
-        linhas = ["💎 DIAMANTES LUNEXIS", "━━━━━━━━━━━━"]
+        linhas = ["💎 DIAMANTES RB VENDAS", "━━━━━━━━━━━━"]
         for it in itens:
             _q = str(it.get("quantidade"))
             _p = precos.get(_q) or {}
