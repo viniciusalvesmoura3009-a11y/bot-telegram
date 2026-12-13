@@ -2033,6 +2033,40 @@ async def versao_cmd(update, context):  # _VERSAO
     c = (__import__("os").environ.get("RENDER_GIT_COMMIT") or "?")[:7]
     await update.message.reply_text("🤖 Rodando commit: " + c)
 
+LUNEXIS_BASE = "https://lunexis.squareweb.app/api/v1"
+
+def _lunexis_headers():
+    import os as _o
+    k = (_o.environ.get("LUNEXIS_API_KEY") or "").strip()
+    t = (_o.environ.get("LUNEXIS_SECURITY_TOKEN") or "").strip()
+    if not k or not t:
+        return None
+    return {"X-API-Key": k, "X-Security-Token": t, "Content-Type": "application/json"}
+
+async def diamantes_cmd(update, context):  # _DIAMANTES
+    if not eh_dono(update.message.from_user.id):
+        return
+    h = _lunexis_headers()
+    if not h:
+        await update.message.reply_text("❌ Faltam LUNEXIS_API_KEY e LUNEXIS_SECURITY_TOKEN no Render.")
+        return
+    try:
+        import asyncio as _a
+        r = await _a.to_thread(lambda: requests.get(LUNEXIS_BASE + "/diamantes", headers=h, timeout=20))
+        if r.status_code != 200:
+            await update.message.reply_text("❌ Lunexis respondeu HTTP " + str(r.status_code) + ": " + r.text[:120])
+            return
+        itens = (r.json() or {}).get("diamantes") or []
+        linhas = ["💎 DIAMANTES LUNEXIS", "━━━━━━━━━━━━"]
+        for it in itens:
+            linhas.append(("✅ " if it.get("disponivel") else "⛔ ") + str(it.get("quantidade")))
+        if not itens:
+            linhas.append("Nenhuma quantidade na lista.")
+        await update.message.reply_text("\n".join(linhas))
+    except Exception as e:
+        await update.message.reply_text("❌ Erro: " + type(e).__name__)
+
+app.add_handler(CommandHandler("diamantes", diamantes_cmd))
 app.add_handler(CommandHandler("versao", versao_cmd))
 app.add_handler(CommandHandler("info", info_player))
 app.add_handler(CommandHandler("ia", ia_cmd))
