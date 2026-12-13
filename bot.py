@@ -2043,53 +2043,45 @@ def _lunexis_headers():
         return None
     return {"X-API-Key": k, "X-Security-Token": t, "Content-Type": "application/json"}
 
+_TABELA_DIAMANTES = [(200, 10.0), (620, 20.0), (930, 33.0), (1001, 35.0), (1040, 37.0), (1276, 42.0),
+                     (2120, 75.0), (4360, 155.0), (5300, 175.0), (9800, 295.0), (11200, 325.0), (22400, 615.0)]
+
+def _brl2(v):
+    return "R$" + "{:,.2f}".format(v).replace(",", "X").replace(".", ",").replace("X", ".")
+
+def _qtd_fmt(q):
+    return "{:,}".format(q).replace(",", ".")
+
 async def diamantes_cmd(update, context):  # _DIAMANTES
-    if not eh_dono(update.message.from_user.id):
-        return
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    indisp = set()
     h = _lunexis_headers()
-    if not h:
-        await update.message.reply_text("❌ Faltam LUNEXIS_API_KEY e LUNEXIS_SECURITY_TOKEN no Render.")
-        return
-    try:
-        import asyncio as _a
-        r = await _a.to_thread(lambda: requests.get(LUNEXIS_BASE + "/diamantes", headers=h, timeout=20))
-        if r.status_code != 200:
-            await update.message.reply_text("❌ Lunexis respondeu HTTP " + str(r.status_code) + ": " + r.text[:120])
-            return
-        itens = (r.json() or {}).get("diamantes") or []
-        precos = (await _a.to_thread(load_usos)).get("precos_diamantes") or {}
-        linhas = ["💎 DIAMANTES RB VENDAS", "━━━━━━━━━━━━"]
-        for it in itens:
-            _q = str(it.get("quantidade"))
-            _p = precos.get(_q) or {}
-            _pt = (" | custo R$" + str(_p.get("custo")) + " | venda R$" + str(_p.get("venda"))) if _p else " | sem preço"
-            linhas.append(("✅ " if it.get("disponivel") else "⛔ ") + _q + _pt)
-        if not itens:
-            linhas.append("Nenhuma quantidade na lista.")
-        await update.message.reply_text("\n".join(linhas))
-    except Exception as e:
-        await update.message.reply_text("❌ Erro: " + type(e).__name__)
+    if h:
+        try:
+            import asyncio as _a
+            r = await _a.to_thread(lambda: requests.get(LUNEXIS_BASE + "/diamantes", headers=h, timeout=8))
+            if r.status_code == 200:
+                for it in (r.json() or {}).get("diamantes") or []:
+                    if not it.get("disponivel"):
+                        indisp.add(int(it.get("quantidade")))
+        except Exception as e:
+            print("[DIAMANTES] lunexis:", type(e).__name__)
+    linhas = ["💎 DIAMANTES RB VENDAS", "━━━━━━━━━━━━"]
+    for q, v in _TABELA_DIAMANTES:
+        if q in indisp:
+            linhas.append("⛔ " + _qtd_fmt(q) + "  💎  " + _brl2(v) + " (indisponível)")
+        else:
+            linhas.append("🛒 " + _qtd_fmt(q) + "  💎  " + _brl2(v))
+    linhas += ["", "⚡ Cai em até 10 min (prazo máximo 8h)"]
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("➡️ Prosseguir", callback_data="dmprosseguir")]])
+    await update.message.reply_text(chr(10).join(linhas), reply_markup=kb)
 
-async def precodiamante_cmd(update, context):  # _PRECODIAMANTE
-    if not eh_dono(update.message.from_user.id):
-        return
-    a = context.args or []
-    try:
-        q = str(int(a[0]))
-        custo = float(a[1].replace(",", "."))
-        venda = float(a[2].replace(",", "."))
-        if custo <= 0 or venda <= 0:
-            raise ValueError
-    except Exception:
-        await update.message.reply_text("Uso: /precodiamante <quantidade> <custo> <venda>\nEx.: /precodiamante 1276 40 55")
-        return
-    import asyncio as _a2
-    u = await _a2.to_thread(load_usos)
-    u.setdefault("precos_diamantes", {})[q] = {"custo": custo, "venda": venda}
-    ok = await _a2.to_thread(save_usos, u)
-    await update.message.reply_text(("✅ " if ok else "⚠️ Não salvou: ") + q + " | custo R$" + str(custo) + " | venda R$" + str(venda))
+async def diamantes_prosseguir(update, context):
+    q = update.callback_query
+    await q.answer("🚧 A compra de diamantes chega em breve!", show_alert=True)
 
-app.add_handler(CommandHandler("precodiamante", precodiamante_cmd))
+from telegram.ext import CallbackQueryHandler as _CQH2
+app.add_handler(_CQH2(diamantes_prosseguir, pattern=r"^dmprosseguir$"), group=-1)
 app.add_handler(CommandHandler("diamantes", diamantes_cmd))
 app.add_handler(CommandHandler("versao", versao_cmd))
 app.add_handler(CommandHandler("info", info_player))
