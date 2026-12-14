@@ -2099,12 +2099,223 @@ async def diamantes_cmd(update, context):  # _DIAMANTES
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("➡️ Prosseguir", callback_data="dmprosseguir")]])
     await update.message.reply_text(chr(10).join(linhas), reply_markup=kb)
 
-async def diamantes_prosseguir(update, context):
-    q = update.callback_query
-    await q.answer("🚧 A compra de diamantes chega em breve!", show_alert=True)
+_DM_TTL = 600
 
-from telegram.ext import CallbackQueryHandler as _CQH2
-app.add_handler(_CQH2(diamantes_prosseguir, pattern=r"^dmprosseguir$"), group=-1)
+def _dm_host():
+    return LUNEXIS_BASE.split("/api/")[0]
+
+def _dm_kb_cancel():
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    return InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancelar", callback_data="dmcancel")]])
+
+async def _dm_qtds_ok(is_owner):
+    import asyncio as _a
+    h = _lunexis_headers()
+    ok = []
+    if not h:
+        return ok
+    disp = set()
+    try:
+        r = await _a.to_thread(lambda: requests.get(LUNEXIS_BASE + "/diamantes", headers=h, timeout=10))
+        if r.status_code == 200:
+            for it in (r.json() or {}).get("diamantes") or []:
+                if it.get("disponivel"):
+                    disp.add(int(it.get("quantidade")))
+    except Exception as e:
+        print("[DM] lista:", type(e).__name__)
+        return ok
+    saldo = await _lunexis_saldo()
+    for q, v in _TABELA_DIAMANTES:
+        if q not in disp:
+            continue
+        if not is_owner and (saldo is None or saldo < _CUSTO_DIAMANTES.get(q, 10**9)):
+            continue
+        ok.append((q, v))
+    return ok
+
+async def dm_start(update, context):
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    from telegram.ext import ApplicationHandlerStop
+    q = update.callback_query
+    if q.message.chat.type != "private":
+        await q.answer("🔒 Faça sua compra no privado: abra o bot e mande /diamantes", show_alert=True)
+        raise ApplicationHandlerStop
+    await q.answer()
+    is_owner = str(q.from_user.id) == str(DONO_ID)
+    itens = await _dm_qtds_ok(is_owner)
+    if not itens:
+        await context.bot.send_message(q.message.chat_id, "⛔ Nenhuma quantidade disponível agora. Tente mais tarde.")
+        raise ApplicationHandlerStop
+    kb = []
+    linha = []
+    for qt, v in itens:
+        linha.append(InlineKeyboardButton(_qtd_fmt(qt) + " 💎 " + _brl2(v), callback_data="dmq_" + str(qt)))
+        if len(linha) == 2:
+            kb.append(linha)
+            linha = []
+    if linha:
+        kb.append(linha)
+    kb.append([InlineKeyboardButton("❌ Cancelar", callback_data="dmcancel")])
+    context.user_data["dm"] = {"etapa": "qtd", "ate": time.time() + _DM_TTL}
+    await context.bot.send_message(q.message.chat_id, "💎 Escolha a quantidade:", reply_markup=InlineKeyboardMarkup(kb))
+    raise ApplicationHandlerStop
+
+async def dm_cb(update, context):
+    from telegram.ext import ApplicationHandlerStop
+    q = update.callback_query
+    data = q.data or ""
+    d = context.user_data.get("dm") or {}
+    if data == "dmcancel":
+        await q.answer()
+        context.user_data.pop("dm", None)
+        try:
+            await q.edit_message_text("❌ Compra cancelada.")
+        except Exception:
+            pass
+        raise ApplicationHandlerStop
+    if not d or time.time() > d.get("ate", 0):
+        context.user_data.pop("dm", None)
+        await q.answer("Sessão expirada. Mande /diamantes de novo.", show_alert=True)
+        raise ApplicationHandlerStop
+    await q.answer()
+    if data.startswith("dmq_") and d.get("etapa") == "qtd":
+        try:
+            qt = int(data[4:])
+        except Exception:
+            raise ApplicationHandlerStop
+        tab = dict(_TABELA_DIAMANTES)
+        if qt not in tab:
+            raise ApplicationHandlerStop
+        d.update({"etapa": "token", "qtd": qt, "preco": tab[qt], "ate": time.time() + _DM_TTL})
+        context.user_data["dm"] = d
+        await q.edit_message_text(
+            "💎 " + _qtd_fmt(qt) + " diamantes por " + _brl2(tab[qt]) + "\n\n"
+            "🔐 Agora mande o token da sua conta Free Fire (64 caracteres).\n\n"
+            "A mensagem com o token é apagada na hora, e ele é enviado só à Lunexis pra verificar a conta.",
+            reply_markup=_dm_kb_cancel())
+    elif data == "dmok" and d.get("etapa") == "conf":
+        await q.edit_message_text("✅ Dados confirmados!\n\n🚧 O pagamento por Pix ainda está sendo liberado. Em breve você finaliza por aqui.")
+        context.user_data.pop("dm", None)
+    raise ApplicationHandlerStop
+
+async def _dm_token_flow(m, context, tok, d):
+    import asyncio as _a
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    qt = d.get("qtd")
+    h = _lunexis_headers()
+    if not h:
+        await context.bot.send_message(m.chat_id, "⚠️ Serviço indisponível no momento. Tente mais tarde.")
+        context.user_data.pop("dm", None)
+        return
+    aviso = await context.bot.send_message(m.chat_id, "⏳ Verificando sua conta, aguarde...")
+    code = 0
+    j = {}
+    try:
+        r = await _a.to_thread(lambda: requests.post(LUNEXIS_BASE + "/diamantes/verificar", headers=h, json={"token": tok, "quantidade": qt}, timeout=20))
+        code = r.status_code
+        try:
+            j = r.json() or {}
+        except Exception:
+            j = {}
+    except Exception as e:
+        print("[DM] verificar:", type(e).__name__)
+    if code not in (200, 201, 202) or not j.get("verificacao"):
+        print("[DM] verificar HTTP", code)
+        if code in (401, 402, 403, 503):
+            try:
+                await context.bot.send_message(DONO_ID, "⚠️ Lunexis respondeu HTTP " + str(code) + " ao verificar a conta de um cliente.")
+            except Exception:
+                pass
+        txt = {429: "Muitas consultas agora. Tente de novo em 1 minuto.",
+               503: "Estamos em manutenção. Tente mais tarde.",
+               402: "Estamos sem estoque dessa quantidade agora.",
+               409: "Essa conta está em prazo de espera. Tente mais tarde."}.get(code, "Não consegui verificar essa conta. Confira o token e tente de novo em /diamantes.")
+        await aviso.edit_text("❌ " + txt)
+        context.user_data.pop("dm", None)
+        return
+    vid = str(j["verificacao"])
+    url = _dm_host() + (j.get("consultar") or ("/api/v1/diamantes/verificar/" + vid))
+    res = None
+    for _i in range(25):
+        await _a.sleep(3)
+        try:
+            rr = await _a.to_thread(lambda: requests.get(url, headers=h, timeout=15))
+            jj = rr.json()
+        except Exception:
+            continue
+        if isinstance(jj, dict) and jj.get("status") in ("pronto", "erro"):
+            res = jj
+            break
+    if not res or res.get("status") != "pronto":
+        print("[DM] verificacao sem sucesso:", (res or {}).get("status"))
+        await aviso.edit_text("❌ Não consegui verificar essa conta. Confira o token e tente de novo em /diamantes.")
+        context.user_data.pop("dm", None)
+        return
+    nick = str(res.get("nick") or "?")
+    pid = str(res.get("id") or "")
+    disp = []
+    for x in res.get("quantidades_disponiveis") or []:
+        try:
+            disp.append(int(x))
+        except Exception:
+            pass
+    if qt not in disp:
+        ofertas = [_qtd_fmt(q2) for q2, _v in _TABELA_DIAMANTES if q2 in disp]
+        txt = "⚠️ Essa conta já recebeu essa quantidade (cada conta recebe 1 vez cada quantidade)."
+        if ofertas:
+            txt += "\n\nAinda disponíveis pra ela: " + ", ".join(ofertas) + "\nMande /diamantes e escolha outra."
+        await aviso.edit_text(txt)
+        context.user_data.pop("dm", None)
+        return
+    d.update({"etapa": "conf", "verificacao": vid, "uid": pid, "nick": nick, "ate": time.time() + _DM_TTL})
+    context.user_data["dm"] = d
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Confirmar", callback_data="dmok")],
+                               [InlineKeyboardButton("❌ Cancelar", callback_data="dmcancel")]])
+    await aviso.edit_text("✅ Conta verificada\n\n👤 Nick: " + nick + "\n🆔 ID: " + pid + "\n💎 " + _qtd_fmt(qt) + " diamantes\n💰 Valor: " + _brl2(d["preco"]) + "\n\nOs dados estão certos?", reply_markup=kb)
+
+async def dm_msg(update, context):
+    import re as _r
+    from telegram.ext import ApplicationHandlerStop
+    m = update.message
+    if not m or not m.text:
+        return
+    txt = _r.sub(r"\s+", "", m.text)
+    d = context.user_data.get("dm") or {}
+    ativo = d.get("etapa") == "token" and time.time() <= d.get("ate", 0)
+    if not ativo:
+        if _r.fullmatch(r"[A-Za-z0-9._\-]{40,}", txt):
+            try:
+                await m.delete()
+            except Exception:
+                pass
+            try:
+                await context.bot.send_message(m.chat_id, "🔐 Apaguei sua mensagem por segurança. Pra comprar diamantes, mande /diamantes e toque em Prosseguir.")
+            except Exception:
+                pass
+            raise ApplicationHandlerStop
+        return
+    try:
+        await m.delete()
+    except Exception as e:
+        print("[DM] nao apagou a mensagem:", type(e).__name__)
+    try:
+        if not _r.fullmatch(r"[A-Za-z0-9._\-]{64}", txt):
+            await context.bot.send_message(m.chat_id, "❌ Token inválido: ele tem 64 caracteres. Mande de novo ou cancele.", reply_markup=_dm_kb_cancel())
+        else:
+            await _dm_token_flow(m, context, txt, d)
+    except Exception as e:
+        print("[DM] erro no fluxo:", type(e).__name__)
+        try:
+            await context.bot.send_message(m.chat_id, "⚠️ Deu erro. Tente de novo em /diamantes.")
+        except Exception:
+            pass
+        context.user_data.pop("dm", None)
+    raise ApplicationHandlerStop
+
+from telegram.ext import CallbackQueryHandler as _CQH3, MessageHandler as _MH3, filters as _f3
+app.add_handler(_CQH3(dm_start, pattern=r"^dmprosseguir$"), group=-3)
+app.add_handler(_CQH3(dm_cb, pattern=r"^(dmq_\d+|dmok|dmcancel)$"), group=-3)
+app.add_handler(_MH3(_f3.TEXT & ~_f3.COMMAND & _f3.ChatType.PRIVATE, dm_msg), group=-3)
 app.add_handler(CommandHandler("diamantes", diamantes_cmd))
 app.add_handler(CommandHandler("versao", versao_cmd))
 app.add_handler(CommandHandler("info", info_player))
