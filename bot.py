@@ -2160,6 +2160,133 @@ async def dm_start(update, context):
     await context.bot.send_message(q.message.chat_id, "💎 Escolha a quantidade:", reply_markup=InlineKeyboardMarkup(kb))
     raise ApplicationHandlerStop
 
+_DM_SUP = "(82) 98863-1900"
+
+async def _dm_msg(context, chat_id, texto):
+    try:
+        await context.bot.send_message(chat_id, texto)
+    except Exception as e:
+        print("[DM] msg:", type(e).__name__)
+
+async def _dm_dono(context, texto):
+    try:
+        await context.bot.send_message(DONO_ID, texto)
+    except Exception as e:
+        print("[DM] dono:", type(e).__name__)
+
+async def _dm_gerar_pix(q, context, d):
+    import asyncio as _a, base64 as _b64, io as _io, html as _html
+    chat_id = q.message.chat_id
+    try:
+        await q.edit_message_text("⏳ Gerando o PIX...")
+    except Exception:
+        pass
+    quem = "Telegram " + str(q.from_user.id) + ((" @" + q.from_user.username) if q.from_user.username else "")
+    payload = {"tipo": "diamante", "uid": d["uid"], "nome": d.get("nick") or "Cliente", "whatsapp": quem,
+               "quantidade": d["qtd"], "verificacao": d["verificacao"]}
+    data = {}
+    ok = False
+    try:
+        resp = await _a.to_thread(lambda: requests.post(SITE_PASSE + "/api/create-pix-passe", json=payload, timeout=30))
+        ok = resp.ok
+        data = resp.json() or {}
+    except Exception as e:
+        print("[DM] pix:", type(e).__name__)
+    if not ok or not data.get("qrCode"):
+        erro = str(data.get("erro") or "tente de novo em /diamantes")[:150]
+        await _dm_msg(context, chat_id, "❌ Não foi possível gerar o PIX: " + erro)
+        context.user_data.pop("dm", None)
+        return
+    valor = data.get("valor") or d["preco"]
+    try:
+        buf = _io.BytesIO(_b64.b64decode(data["qrCodeBase64"]))
+        buf.name = "pix.png"
+        await context.bot.send_photo(chat_id, photo=buf, caption="📷 Escaneie o QR Code pra pagar " + _brl2(float(valor)))
+    except Exception as e:
+        print("[DM] qr:", type(e).__name__)
+    try:
+        await context.bot.send_message(chat_id, "📋 Código PIX copia e cola:\n\n<code>" + _html.escape(str(data.get("qrCode"))) + "</code>", parse_mode="HTML")
+    except Exception as e:
+        print("[DM] copia e cola:", type(e).__name__)
+    pay_id = data.get("paymentId")
+    if pay_id:
+        context.job_queue.run_repeating(dm_checar_pagamento, interval=8, first=8,
+            data={"payment_id": str(pay_id), "chat_id": chat_id, "tentativas": 0, "aprovado": 0, "qtd": d["qtd"], "nick": d.get("nick")},
+            name="dm_" + str(pay_id))
+    context.user_data.pop("dm", None)
+
+async def dm_checar_pagamento(context):
+    import asyncio as _a
+    job = context.job
+    jd = job.data
+    jd["tentativas"] += 1
+    if jd["tentativas"] > 70 and not jd.get("aprovado"):
+        await _dm_msg(context, jd["chat_id"], "⏳ Tempo esgotado pra esse PIX. Se você já pagou, chame no WhatsApp " + _DM_SUP + ". Se não, mande /diamantes pra tentar de novo.")
+        job.schedule_removal()
+        return
+    try:
+        r = await _a.to_thread(lambda: requests.get(SITE_PASSE + "/api/check-payment", params={"id": jd["payment_id"]}, timeout=15))
+        info = r.json()
+    except Exception:
+        return
+    if info.get("status") != "approved":
+        return
+    if not jd.get("aprovado"):
+        jd["aprovado"] = jd["tentativas"]
+        await _dm_msg(context, jd["chat_id"], "✅ Pagamento confirmado! Criando seu pedido...")
+    comp = info.get("comprovante")
+    if not comp:
+        if jd["tentativas"] - jd["aprovado"] > 20:
+            await _dm_msg(context, jd["chat_id"], "⚠️ Pagamento confirmado, mas o pedido ainda está sendo processado. Se demorar, chame no WhatsApp " + _DM_SUP + ".")
+            job.schedule_removal()
+        return
+    job.schedule_removal()
+    res = comp.get("resultado") or {}
+    if res.get("sucesso"):
+        link = res.get("comprovante_link") or ""
+        await _dm_msg(context, jd["chat_id"], "🎉 Pedido criado!\n💎 " + _qtd_fmt(jd["qtd"]) + " diamantes\n" + (("🧾 Comprovante: " + link + "\n") if link else "") + "\n⚡ Cai em até 10 min (prazo máximo 8h). Te aviso quando concluir.")
+        if res.get("pedido"):
+            context.job_queue.run_repeating(dm_acompanhar, interval=60, first=30,
+                data={"pedido": str(res.get("pedido")), "chat_id": jd["chat_id"], "t": 0, "ultimo": "", "qtd": jd["qtd"], "link": link, "pay": jd["payment_id"]},
+                name="dmp_" + str(res.get("pedido")))
+    else:
+        await _dm_msg(context, jd["chat_id"], "⚠️ Recebemos seu pagamento, mas houve um problema ao criar o pedido. Chame no WhatsApp " + _DM_SUP + " que resolvemos.")
+
+async def dm_acompanhar(context):
+    import asyncio as _a
+    job = context.job
+    jd = job.data
+    jd["t"] += 1
+    if jd["t"] > 480:
+        job.schedule_removal()
+        await _dm_dono(context, "⚠️ Pedido " + jd["pedido"] + " (pagamento " + jd["pay"] + ") sem conclusão depois de 8h. Confira no painel da Lunexis.")
+        return
+    h = _lunexis_headers()
+    if not h:
+        return
+    try:
+        r = await _a.to_thread(lambda: requests.get(LUNEXIS_BASE + "/pedidos/" + jd["pedido"], headers=h, timeout=15))
+        j = r.json() if r.status_code == 200 else {}
+    except Exception:
+        return
+    st = str((j or {}).get("status") or "").lower()
+    if not st or st == jd.get("ultimo"):
+        return
+    jd["ultimo"] = st
+    if st == "concluido":
+        job.schedule_removal()
+        await _dm_msg(context, jd["chat_id"], "✅ Diamantes enviados!\n💎 " + _qtd_fmt(jd["qtd"]) + " na sua conta" + (("\n🧾 " + jd["link"]) if jd.get("link") else "") + "\n\nObrigado pela compra! 🙌")
+        await _dm_dono(context, "✅ Pedido " + jd["pedido"] + " concluído (" + _qtd_fmt(jd["qtd"]) + " diamantes).")
+    elif st == "falhou":
+        job.schedule_removal()
+        await _dm_msg(context, jd["chat_id"], "⚠️ Não conseguimos enviar seus diamantes. Chame no WhatsApp " + _DM_SUP + " que resolvemos (nova tentativa ou reembolso).")
+        await _dm_dono(context, "❌ Pedido " + jd["pedido"] + " FALHOU (valor volta pro saldo da Lunexis). Pix do cliente: pagamento " + jd["pay"] + ". Refaça o pedido ou reembolse.")
+    elif st == "analise":
+        await _dm_msg(context, jd["chat_id"], "🔎 Seu pedido está em conferência pelo suporte. Assim que liberar, te aviso.")
+        await _dm_dono(context, "🔎 Pedido " + jd["pedido"] + " em ANÁLISE na Lunexis (pagamento " + jd["pay"] + ").")
+    elif st == "aguardar":
+        await _dm_dono(context, "⏳ Pedido " + jd["pedido"] + " com status AGUARDAR (conta no prazo de espera, nada cobrado). Pagamento " + jd["pay"] + ".")
+
 async def dm_cb(update, context):
     from telegram.ext import ApplicationHandlerStop
     q = update.callback_query
@@ -2194,8 +2321,9 @@ async def dm_cb(update, context):
             "A mensagem com o token é apagada na hora, e ele é enviado só à Lunexis pra verificar a conta.",
             reply_markup=_dm_kb_cancel())
     elif data == "dmok" and d.get("etapa") == "conf":
-        await q.edit_message_text("✅ Dados confirmados!\n\n🚧 O pagamento por Pix ainda está sendo liberado. Em breve você finaliza por aqui.")
-        context.user_data.pop("dm", None)
+        d["etapa"] = "pix"
+        context.user_data["dm"] = d
+        await _dm_gerar_pix(q, context, d)
     raise ApplicationHandlerStop
 
 async def _dm_token_flow(m, context, tok, d):
@@ -5715,7 +5843,7 @@ async def codiguin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 CUSTOS_SOYXA = {"passe": 2.80, "passe_lote": 2.80, "personagem": 1.40, "traje": 13.00, "emote": 10.0}
 MENSALIDADE_SOYXA = 10.0
 SALDO_MINIMO_SOYXA = 20.0
-_NOMES_CONT = {"likes": "👍 Likes", "passe": "🎫 Passe", "passe_lote": "🎫 Passe VIP", "personagem": "🧑 Personagem", "traje": "🥷 Traje", "emote": "🎭 Emote", "mensalidade_vip": "📆 Mensalidade VIP", "reativacao_vip": "🔓 Reativação VIP"}
+_NOMES_CONT = {"likes": "👍 Likes", "passe": "🎫 Passe", "passe_lote": "🎫 Passe VIP", "personagem": "🧑 Personagem", "traje": "🥷 Traje", "emote": "🎭 Emote", "diamante": "💎 Diamantes", "mensalidade_vip": "📆 Mensalidade VIP", "reativacao_vip": "🔓 Reativação VIP"}
 
 def _brl(x):
     return "R$" + f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
@@ -5755,6 +5883,11 @@ def _contador_mes(vendas, mes, ano, custos_emote=None):
             except Exception:
                 qtd = 1
         base = CUSTOS_SOYXA.get(tipo, 0.0)
+        if tipo == "diamante":
+            try:
+                base = float(_CUSTO_DIAMANTES.get(int(v.get("quantidade") or 0), 0.0))
+            except Exception:
+                base = 0.0
         if tipo == "emote":
             sl = str(v.get("slug") or "")
             if sl and sl in custos_emote:
