@@ -2317,7 +2317,7 @@ async def dm_cb(update, context):
         context.user_data["dm"] = d
         await q.edit_message_text(
             "💎 " + _qtd_fmt(qt) + " diamantes por " + _brl2(tab[qt]) + "\n\n"
-            "🔐 Agora mande o token da sua conta Free Fire (64 caracteres).\n\n"
+            "🔐 Agora mande o token da sua conta Free Fire.\n\n"
             "A mensagem com o token é apagada na hora, e ele é enviado só à Lunexis pra verificar a conta.",
             reply_markup=_dm_kb_cancel())
     elif data == "dmok" and d.get("etapa") == "conf":
@@ -2427,8 +2427,8 @@ async def dm_msg(update, context):
     except Exception as e:
         print("[DM] nao apagou a mensagem:", type(e).__name__)
     try:
-        if not _r.fullmatch(r"[A-Za-z0-9._\-]{64}", txt):
-            await context.bot.send_message(m.chat_id, "❌ Token inválido: ele tem 64 caracteres. Mande de novo ou cancele.", reply_markup=_dm_kb_cancel())
+        if not _r.fullmatch(r"[A-Za-z0-9._\-]{40,512}", txt):
+            await context.bot.send_message(m.chat_id, "❌ Token inválido. Confira se copiou inteiro e mande de novo, ou cancele.", reply_markup=_dm_kb_cancel())
         else:
             await _dm_token_flow(m, context, txt, d)
     except Exception as e:
