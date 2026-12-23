@@ -2358,7 +2358,8 @@ async def _dm_token_flow(m, context, tok, d):
                503: "Estamos em manutenção. Tente mais tarde.",
                402: "Estamos sem estoque dessa quantidade agora.",
                409: "Essa conta está em prazo de espera. Tente mais tarde."}.get(code, "Não consegui verificar essa conta. Confira o token e tente de novo em /diamantes.")
-        await aviso.edit_text("❌ " + txt)
+        _dx = ("\n\n🛠 (só você vê) HTTP " + str(code) + " | " + str(j)[:250]) if str(m.chat_id) == str(DONO_ID) else ""
+        await aviso.edit_text("❌ " + txt + _dx)
         context.user_data.pop("dm", None)
         return
     vid = str(j["verificacao"])
@@ -2376,7 +2377,8 @@ async def _dm_token_flow(m, context, tok, d):
             break
     if not res or res.get("status") != "pronto":
         print("[DM] verificacao sem sucesso:", (res or {}).get("status"))
-        await aviso.edit_text("❌ Não consegui verificar essa conta. Confira o token e tente de novo em /diamantes.")
+        _dx = ("\n\n🛠 (só você vê) " + (str(res)[:250] if res else "sem resposta em 75s")) if str(m.chat_id) == str(DONO_ID) else ""
+        await aviso.edit_text("❌ Não consegui verificar essa conta. Confira o token e tente de novo em /diamantes." + _dx)
         context.user_data.pop("dm", None)
         return
     nick = str(res.get("nick") or "?")
