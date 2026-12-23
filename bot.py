@@ -2335,7 +2335,7 @@ async def _dm_token_flow(m, context, tok, d):
         await context.bot.send_message(m.chat_id, "⚠️ Serviço indisponível no momento. Tente mais tarde.")
         context.user_data.pop("dm", None)
         return
-    aviso = await context.bot.send_message(m.chat_id, "⏳ Verificando sua conta, aguarde...")
+    aviso = await context.bot.send_message(m.chat_id, "⏳ Verificando sua conta, pode levar até 2 minutos...")
     code = 0
     j = {}
     try:
@@ -2365,19 +2365,22 @@ async def _dm_token_flow(m, context, tok, d):
     vid = str(j["verificacao"])
     url = _dm_host() + (j.get("consultar") or ("/api/v1/diamantes/verificar/" + vid))
     res = None
-    for _i in range(25):
+    _ult = "nenhuma resposta"
+    for _i in range(50):
         await _a.sleep(3)
         try:
             rr = await _a.to_thread(lambda: requests.get(url, headers=h, timeout=15))
+            _ult = "HTTP " + str(rr.status_code) + " " + rr.text[:200]
             jj = rr.json()
-        except Exception:
+        except Exception as _e:
+            _ult = _ult + " [" + type(_e).__name__ + "]"
             continue
         if isinstance(jj, dict) and jj.get("status") in ("pronto", "erro"):
             res = jj
             break
     if not res or res.get("status") != "pronto":
         print("[DM] verificacao sem sucesso:", (res or {}).get("status"))
-        _dx = ("\n\n🛠 (só você vê) " + (str(res)[:250] if res else "sem resposta em 75s")) if str(m.chat_id) == str(DONO_ID) else ""
+        _dx = ("\n\n🛠 (só você vê) " + (str(res)[:250] if res else "sem pronto em 150s. Última resposta: " + _ult)) if str(m.chat_id) == str(DONO_ID) else ""
         await aviso.edit_text("❌ Não consegui verificar essa conta. Confira o token e tente de novo em /diamantes." + _dx)
         context.user_data.pop("dm", None)
         return
