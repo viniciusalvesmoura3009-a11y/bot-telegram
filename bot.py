@@ -2363,14 +2363,27 @@ async def _dm_token_flow(m, context, tok, d):
         context.user_data.pop("dm", None)
         return
     vid = str(j["verificacao"])
-    url = _dm_host() + (j.get("consultar") or ("/api/v1/diamantes/verificar/" + vid))
+    cand = []  # _DM_CAND
+    _c = str(j.get("consultar") or "")
+    if _c.startswith("http"):
+        cand.append(_c)
+    elif _c:
+        cand.append(_dm_host() + (_c if _c.startswith("/") else "/" + _c))
+    cand.append(LUNEXIS_BASE + "/diamantes/verificar/" + vid)
+    cand = list(dict.fromkeys(cand))
+    url = cand[0]
     res = None
     _ult = "nenhuma resposta"
     for _i in range(50):
-        await _a.sleep(3)
+        await _a.sleep(2)
         try:
-            rr = await _a.to_thread(lambda: requests.get(url, headers=h, timeout=15))
-            _ult = "HTTP " + str(rr.status_code) + " " + rr.text[:200]
+            rr = None
+            for _u in [url] + [c2 for c2 in cand if c2 != url]:
+                rr = await _a.to_thread(lambda u=_u: requests.get(u, headers=h, timeout=15))
+                if rr.status_code != 404:
+                    url = _u
+                    break
+            _ult = "GET " + url + " -> HTTP " + str(rr.status_code) + " " + rr.text[:200]
             jj = rr.json()
         except Exception as _e:
             _ult = _ult + " [" + type(_e).__name__ + "]"
@@ -2380,7 +2393,7 @@ async def _dm_token_flow(m, context, tok, d):
             break
     if not res or res.get("status") != "pronto":
         print("[DM] verificacao sem sucesso:", (res or {}).get("status"))
-        _dx = ("\n\n🛠 (só você vê) " + (str(res)[:250] if res else "sem pronto em 150s. Última resposta: " + _ult)) if str(m.chat_id) == str(DONO_ID) else ""
+        _dx = ("\n\n🛠 (só você vê) " + (str(res)[:250] if res else "sem pronto no prazo. POST: " + str(j)[:180] + " | " + _ult)) if str(m.chat_id) == str(DONO_ID) else ""
         await aviso.edit_text("❌ Não consegui verificar essa conta. Confira o token e tente de novo em /diamantes." + _dx)
         context.user_data.pop("dm", None)
         return
